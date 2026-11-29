@@ -1,0 +1,11 @@
+# 运行依赖
+# - httpx：QQ 协议端调用 + 配图下载（需要 >= 0.27，参数名是 proxy）
+# - gallery-dl：cookie 模式的抓取后端（内部维护 X 网页端的 queryId 与
+#   x-client-transaction-id，X 前端改版时 pip install -U gallery-dl 即可跟进）
+httpx>=0.27,<1.0
+gallery-dl>=1.32
+
+# 可选依赖（不装也能跑）
+# - yt-dlp：视频超过 video_max_mb 时，用它列出全部清晰度并自动降档；
+#   不装的话超限视频只会发一条「（视频见原帖）」链接。
+# yt-dlp>=2024.1.1

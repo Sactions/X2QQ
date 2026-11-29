@@ -1,0 +1,26 @@
+{
+  "x_auth_mode": "cookie",
+  "x_cookies": {
+    "auth_token": "替换为浏览器里 x.com 的 auth_token",
+    "ct0": "替换为浏览器里 x.com 的 ct0"
+  },
+  "napcat_http_url": "http://127.0.0.1:3000",
+  "napcat_token": "替换为协议端的 OneBot HTTP Token",
+  "poll_interval_seconds": 90,
+  "proxy_url": "",
+  "notify_on_first_run": false,
+  "config_version": 2,
+  "defaults": {
+    "exclude_retweets": true,
+    "exclude_replies": true
+  },
+  "max_results_per_poll": 20,
+  "x_cookie_max_tweets": 20,
+  "x_cookie_image_size": "large",
+  "download_video": true,
+  "video_max_mb": 20,
+  "targets": [],
+  "translate": {
+    "enable": false
+  }
+}

@@ -1,0 +1,39 @@
+# 运行时生成的私密配置与数据 —— 绝对不能提交
+config.json
+state.db
+*.db
+monitor.log
+monitor.log.*
+boot.log
+gallery_dl_upgrade.flag
+
+# 配置向导记录的本机路径（每台机器不同）
+pythonw_path.txt
+snowluma_path.txt
+protocol_url.txt
+_env_backup_*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 备份与发布物
+_backup/
+*.zip
+*.7z
+*.rar
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 临时目录
+.tmp/
+tmp/
