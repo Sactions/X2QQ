@@ -4,9 +4,12 @@
     "auth_token": "替换为浏览器里 x.com 的 auth_token",
     "ct0": "替换为浏览器里 x.com 的 ct0"
   },
+  "x_bearer_token": "",
   "napcat_http_url": "http://127.0.0.1:3000",
   "napcat_token": "替换为协议端的 OneBot HTTP Token",
-  "poll_interval_seconds": 90,
+  "poll_interval_seconds": 60,
+  "poll_jitter_ratio": 0.15,
+  "collect_concurrency": 4,
   "proxy_url": "",
   "notify_on_first_run": false,
   "config_version": 2,
@@ -21,6 +24,26 @@
   "video_max_mb": 20,
   "targets": [],
   "translate": {
-    "enable": false
+    "enable": false,
+    "provider": "ollama",
+    "endpoint": "http://127.0.0.1:11434",
+    "model": "sakura",
+    "min_chars": 5,
+    "max_chars": 800,
+    "timeout_seconds": 90,
+    "only_if_foreign": true,
+    "prefix": "【译】",
+    "keep_alive": "60s",
+    "unload_after_round": true,
+    "num_gpu": null,
+    "respect_other_clients": true
+  },
+  "command": {
+    "enable": false,
+    "host": "127.0.0.1",
+    "port": 3010,
+    "admins": [],
+    "reply_group": false,
+    "allow_group_commands": false
   }
 }

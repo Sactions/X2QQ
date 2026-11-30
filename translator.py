@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
 import httpx
@@ -205,6 +206,9 @@ class Translator:
         self.keep_alive = merged.get("keep_alive", "60s")
         self.unload_after_round = bool(merged.get("unload_after_round", True))
         self.num_gpu = merged.get("num_gpu")
+        # 别的项目（例如同声传译）可能也在用同一个 Ollama 模型：
+        # 检测到它设了更长的 keep_alive 时，本轮不卸载，避免把它踢掉
+        self.respect_other_clients = bool(merged.get("respect_other_clients", True))
         self._client: Optional[httpx.Client] = None
         self._warned = False
         self._last_warmup = 0.0
@@ -501,14 +505,73 @@ class Translator:
         except Exception:  # noqa: BLE001
             return False
 
+    def _keep_alive_seconds(self) -> float:
+        """把 keep_alive 配置（"60s" / "10m" / 数字）解析成秒。"""
+        raw = self.keep_alive
+        if isinstance(raw, (int, float)):
+            return float(raw)
+        text = str(raw or "60s").strip().lower()
+        try:
+            if text.endswith("ms"):
+                return float(text[:-2]) / 1000.0
+            if text.endswith("s"):
+                return float(text[:-1])
+            if text.endswith("m"):
+                return float(text[:-1]) * 60.0
+            if text.endswith("h"):
+                return float(text[:-1]) * 3600.0
+            return float(text)
+        except (TypeError, ValueError):
+            return 60.0
+
+    def _other_client_active(self) -> bool:
+        """模型是否被别的 Ollama 客户端（例如同声传译项目）占用。
+
+        /api/ps 里模型的 expires_at 是"最后一次请求设置的 keep_alive"。
+        我们自己的 keep_alive 只有 60 秒；如果剩余时间明显更长
+        （超过 keep_alive + 60 秒），说明刚有别的客户端用过、且设了更长的
+        keep_alive —— 这时候卸载会把对方正在用的模型踢掉，应该跳过。
+        """
+        try:
+            resp = self._client_or_new().get(f"{self.endpoint}/api/ps", timeout=8.0)
+            resp.raise_for_status()
+            models = resp.json().get("models") or []
+        except Exception:  # noqa: BLE001
+            return False
+        now = datetime.now(timezone.utc)
+        threshold = self._keep_alive_seconds() + 60.0
+        for item in models:
+            name = str(item.get("name") or "")
+            if self.model.split(":")[0] not in name:
+                continue
+            expires = item.get("expires_at")
+            if not expires:
+                continue
+            try:
+                exp = datetime.fromisoformat(str(expires).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            remaining = (exp - now).total_seconds()
+            if remaining > threshold:
+                log.info(
+                    "检测到模型被其他项目占用（expires_at 还剩 %.0f 秒 > 阈值 %.0f 秒），本轮不卸载",
+                    remaining,
+                    threshold,
+                )
+                return True
+        return False
+
     def release(self) -> None:
         """让 Ollama 立即卸载模型、释放显存（keep_alive=0 的空请求即触发卸载）。
 
         先查 /api/ps 确认模型真的在加载中，避免"为了卸载而先加载一次"。
+        如果检测到别的项目（如同声传译）正在用这个模型，就跳过卸载。
         """
         if not self.enabled or self.provider != "ollama":
             return
         if not self._model_loaded():
+            return
+        if self.respect_other_clients and self._other_client_active():
             return
         try:
             resp = self._client_or_new().post(

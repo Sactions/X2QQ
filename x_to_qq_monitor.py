@@ -26,6 +26,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -96,6 +97,10 @@ VIDEO_RETRIES = 2
 VIDEO_TIMEOUT = 180.0
 # 引用原帖最多附带几张图（超了就在信息头标注「本贴含引用内容」）
 QUOTED_IMAGE_LIMIT = 3
+# 并发抓取位数：gallery-dl 是子进程+网络 IO，4 路足以把 11 位博主从 ~29s 压到 ~7s
+COLLECT_CONCURRENCY_DEFAULT = 4
+# 轮询间隔的抖动比例（±15%）：避免固定节奏被反爬识别
+DEFAULT_POLL_JITTER_RATIO = 0.15
 # 用浏览器 UA + Referer 请求 CDN，比默认的 python-httpx/xx 更容易被放行
 MEDIA_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -1298,21 +1303,52 @@ def collect_new_tweets(
     # 引用推文缓存：同一条被引用帖可能被多位博主引用，一轮只抓一次
     quoted_cache: Dict[str, Dict[str, Any]] = {}
 
+    # 1) 先在本地解析 user（sqlite 单连接，不能并发）
+    resolved: List[Tuple[str, Dict[str, Any], bool, bool]] = []
     for username, specs in plan.items():
         user = fetcher.resolve(conn, username)
         users[username] = user
-
         # 只有当所有订阅者都不需要转推/回复时，才让服务端过滤（省流量也省钱）
         exclude_retweets = all(spec["exclude_retweets"] for spec in specs)
         exclude_replies = all(spec["exclude_replies"] for spec in specs)
+        resolved.append((username, user, exclude_retweets, exclude_replies))
 
-        payload = fetcher.fetch(
-            user,
-            user["last_tweet_id"],
-            exclude_retweets,
-            exclude_replies,
-            max_results,
-        )
+    # 2) 并发抓取：gallery-dl 是子进程 + 网络 IO，串行时 11 位博主约 29 秒，
+    #    4 路并发压到约 7 秒；请求数不变（每位博主仍是 2 个请求）。
+    def _fetch_one(
+        item: Tuple[str, Dict[str, Any], bool, bool]
+    ) -> Tuple[str, Optional[Dict[str, Any]], Optional[BaseException]]:
+        username, user, exclude_retweets, exclude_replies = item
+        try:
+            payload = fetcher.fetch(
+                user,
+                user["last_tweet_id"],
+                exclude_retweets,
+                exclude_replies,
+                max_results,
+            )
+            return username, payload, None
+        except Exception as exc:  # noqa: BLE001
+            return username, None, exc
+
+    try:
+        concurrency = max(1, int(cfg.get("collect_concurrency") or COLLECT_CONCURRENCY_DEFAULT))
+    except (TypeError, ValueError):
+        concurrency = COLLECT_CONCURRENCY_DEFAULT
+    if concurrency > 1 and len(resolved) > 1:
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            fetched = list(pool.map(_fetch_one, resolved))
+    else:
+        fetched = [_fetch_one(item) for item in resolved]
+
+    # 3) 任一博主失败则抛出（保持原来「整轮中止」的语义）
+    for _name, _payload, _exc in fetched:
+        if _exc is not None:
+            raise _exc
+
+    # 4) 串行处理：翻译、引用抓取、入队都涉及 sqlite，不能并发
+    for username, payload, _exc in fetched:
+        user = users[username]
         # cookie 模式：user_id / 昵称是随 timeline 一起解析出来的，回填缓存
         if payload.get("_user"):
             user.update(payload["_user"])
@@ -1773,8 +1809,16 @@ def main() -> None:
                 consecutive_errors += 1
                 log.exception("轮询异常（第 %d 次）: %s", consecutive_errors, exc)
 
-            jitter = random.uniform(-10, 15)
-            time.sleep(max(20.0, interval + jitter, extra_wait))
+            # 浮动间隔：默认 ±15%（60 秒 → 51~69 秒）。
+            # 固定节奏更容易被反爬识别，也容易和别的实例撞在一起；抖动一下更自然。
+            try:
+                jitter_ratio = float(cfg.get("poll_jitter_ratio", DEFAULT_POLL_JITTER_RATIO))
+            except (TypeError, ValueError):
+                jitter_ratio = DEFAULT_POLL_JITTER_RATIO
+            jitter_ratio = max(0.0, min(0.5, jitter_ratio))
+            sleep_for = interval * (1.0 + random.uniform(-jitter_ratio, jitter_ratio))
+            log.debug("本轮间隔 %.1f 秒（基准 %d 秒，抖动 ±%.0f%%）", sleep_for, interval, jitter_ratio * 100)
+            time.sleep(max(20.0, sleep_for, extra_wait))
 
 
 if __name__ == "__main__":
