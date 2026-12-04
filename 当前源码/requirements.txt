@@ -1,0 +1,4 @@
+# Only third-party dependency for x_to_qq_monitor.py.
+# NOTE: the script calls httpx.Client(proxy=...), which needs httpx >= 0.27
+# (the "proxies" argument was renamed to "proxy" in 0.26).
+httpx>=0.27,<1.0
